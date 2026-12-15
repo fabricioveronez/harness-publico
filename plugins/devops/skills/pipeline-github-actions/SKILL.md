@@ -23,6 +23,8 @@ Uma pipeline só está pronta quando **rodou de verdade, em todos os caminhos qu
 
 **Segredo não passa pelo output.** Nunca rode `source`, `cat`, `head` ou `grep` sem filtro num `.env` — uma chave PEM multilinha sem aspas quebra o `source` e o shell imprime pedaços dela no erro. Use `scripts/env-para-gh.py`, que lê o arquivo e manda cada valor por stdin ao `gh` — e que também calcula a fingerprint de uma chave SSH do `.env` (`--fingerprint NOME`). Não copie valor do `.env` para arquivo temporário, nem para inspecionar. Para chamar APIs com token, passe o header por stdin (`printf 'Authorization: Bearer %s\n' "$TOK" | curl -H @- ...`). Se algo vazou, diga no relatório final e recomende rotação.
 
+**Action verificada antes de script.** Cada passo de cola do workflow (instalar ferramenta, autenticar, renderizar, implantar, esperar rollout) usa uma action de criador verificado no Marketplace, presa por SHA, em vez de `run:` com script. O selo e a atividade da action são consultados na hora (Marketplace, busca web ou MCP de documentação), nunca lembrados. Action sem selo confirmado só entra depois que o usuário a valida; recusada, vira a imagem da ferramenta presa pelo digest. O toolchain do projeto (`uv run pytest`, `npm test`) continua em `run:`. Procedimento: `references/boas-praticas-yaml.md`, seção "Action antes de script".
+
 **Shell e git.** zsh: glob entre aspas, nada de `echo ===`, `--jq` em vez de `grep` em JSON. Git: `git pull` antes da branch, confirme que o commit existe antes de `push`/`gh pr create`, commits semânticos em pt-BR. Sintaxe de `gh` para cada passo: `references/comandos-gh.md`.
 
 ## O fluxo
@@ -33,7 +35,8 @@ Siga as fases em ordem. Pule a 1 e a 2 se o workflow já está escrito e validad
 
 Antes de qualquer ação, monte o mapa (vai para o relatório final):
 
-- **Especificação da pipeline** — se `docs/pipeline.md` existir (gerado pela skill `especificar-pipeline`), ele é o contrato: leia-o primeiro e traduza cada item com `references/da-spec-ao-workflow.md`. Os IDs dele (`GATE-`, `SEC-`, `REQ-`) são conferidos no relatório final. Divergência entre o YAML existente e a especificação é defeito do YAML; se o usuário quiser mudar a regra, a mudança vai primeiro para a especificação.
+- **Especificação da pipeline** — se `docs/pipeline.md` existir (gerado pela skill `especificar-pipeline`), ele é o contrato: leia-o primeiro e traduza cada item com `references/da-spec-ao-workflow.md`. Os IDs dele (`GATE-`, `SEC-`, `DATA-`, `REQ-`) são conferidos no relatório final. Divergência entre o YAML existente e a especificação é defeito do YAML; se o usuário quiser mudar a regra, a mudança vai primeiro para a especificação.
+- **Gate sem ferramenta** — gate da especificação cuja ferramenta o projeto ainda não tem (um lint sem linter configurado) é decisão do projeto, não da pipeline: pergunte a ferramenta com uma recomendação, registre a escolha no `docs/trd.md` e adote-a num commit separado, antes dos workflows. Correções que a ferramenta exigir no código não mudam comportamento, e a suíte de testes confirma isso antes do commit.
 - **Workflows × gatilhos × jobs** — para cada job, em qual evento ele roda de fato (leia os `if:`). É assim que você descobre que `plan` e `lint` só rodam em PR e que um teste por dispatch vai deixá-los `skipped`.
 - **Inventário de credenciais** — `grep -rhoE '(secrets|vars)\.[A-Z0-9_]+' .github/workflows | sort -u`. Isso é a lista do que precisa existir no repositório.
 - **Repositórios envolvidos** — dispatch entre repos (`repository_dispatch`, `peter-evans/repository-dispatch`) significa dois lados para preparar e dois runs para acompanhar.
@@ -72,7 +75,7 @@ O push inicial de um repositório novo não deve disparar nada: sem secrets ele 
 3. Push da `main`
 4. Religar o Actions (`-F enabled=true`) e seguir para a fase 5 pelo PR
 
-- **Escopo mínimo.** Secret usado só por jobs que declaram `environment:` vai no environment, não no repositório — assim jobs de PR não o recebem. Crie o environment antes (`gh api -X PUT repos/dono/repo/environments/<nome>`, funciona em qualquer plano sem reviewer) e use `--env-secret NOME=<ambiente>` no script.
+- **Escopo mínimo.** Secret usado só por jobs que declaram `environment:` vai no environment, não no repositório — assim jobs de PR não o recebem. Com `docs/pipeline.md`, o escopo de cada secret sai da coluna "Quem pode ler" do item `DATA-` correspondente, e quem grava o valor sai de "Quem fornece o valor". Crie o environment antes (`gh api -X PUT repos/dono/repo/environments/<nome>`, funciona em qualquer plano sem reviewer) e use `--env-secret NOME=<ambiente>` no script.
 - Com `.env` no disco: `python3 scripts/env-para-gh.py .env -R dono/repo` (dry-run por padrão: lista só nomes, destino e escopo) → mostre o resultado ao usuário → `--aplicar`.
 - Sem `.env`: entregue um `! gh secret set` por secret faltando.
 - Confira só com `gh secret list` / `gh variable list` (nomes e datas). A data de atualização é como você confirma que o usuário de fato regravou um secret.

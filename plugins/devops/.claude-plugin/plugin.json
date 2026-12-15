@@ -1,6 +1,6 @@
 {
   "name": "devops",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "description": "Boas práticas para Docker e Kubernetes, especificação de pipelines de CI/CD e implementação no GitHub Actions",
   "author": {
     "name": "Fabricio Veronez",

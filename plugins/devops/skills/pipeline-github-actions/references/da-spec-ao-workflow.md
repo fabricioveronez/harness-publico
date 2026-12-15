@@ -8,7 +8,7 @@ Os termos da especificação têm significado fixo (glossário da `especificar-p
 ## Regras da tradução
 
 - **Cada ID vira algo rastreável.** Gate, item de segurança e critério de entrega aparecem no
-  YAML com um comentário `# GATE-001` (ou `SEC-`, `REQ-`) no job ou step que o cumpre. É o que
+  YAML com um comentário `# GATE-001` (ou `SEC-`, `DATA-`, `REQ-`) no job ou step que o cumpre. É o que
   torna a conferência do relatório final uma busca, não uma interpretação.
 - **Sem tradução clara, não invente.** Se o mecanismo depende de algo que a especificação não
   diz (nome do role na nuvem, URL do registry), use `# CONFIRMAR: <o que falta> (SEC-002)` e
@@ -42,6 +42,7 @@ Os termos da especificação têm significado fixo (glossário da `especificar-p
 | Identidade da pipeline com acesso mínimo | `permissions:` no topo com o mínimo (`contents: read`) e ampliação por job | Default do `GITHUB_TOKEN` depende da configuração da org/repo — declare sempre |
 | Credencial federada de curta duração | OIDC: `permissions: id-token: write` no job + action de login do provedor com role/identidade federada | A confiança no provedor restringe repo, branch ou environment (`seguranca-em-pipelines.md`) |
 | Credencial estática | `secrets.NOME` (de environment, se for por ambiente) | Registrar no relatório que exige rotação |
+| Dado sensível (`DATA-`) | Secret no escopo que "Quem pode ler" define: environment quando só um ambiente lê; repositório quando uma execução de proposta de mudança também lê | Comentário `# DATA-00N` no step que consome o secret. "Quem fornece o valor: pessoa" → o secret é gravado pelo usuário (`! gh secret set`), e a data no `gh secret list` confirma a gravação |
 | Escrita só no registry | `packages: write` (GHCR) ou credencial do registry externo restrita ao repositório da imagem | |
 | Tempo máximo | `timeout-minutes` no job (e soma coerente com o limite da pipeline) | Default de 360 min mascara travamentos |
 | Orçamento de execução limitado | `paths` / `paths-ignore`, `concurrency` com `cancel-in-progress`, cache | `paths` deve incluir o próprio workflow (`boas-praticas-yaml.md`) |

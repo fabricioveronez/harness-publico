@@ -243,26 +243,47 @@ runs:
       shell: bash
 ```
 
+## Action antes de script
+
+Cada passo de cola do workflow (instalar uma ferramenta, autenticar num registry ou cluster,
+renderizar manifests, implantar, esperar o rollout) usa uma action **oficial**, em vez de um
+`run:` com script. Oficial é qualquer action de **criador verificado no GitHub Marketplace**: o
+dono da ferramenta (`docker/*`, `hashicorp/*`), o GitHub (`actions/*`) ou outra empresa
+verificada (`Azure/*`). A action concentra o comportamento testado pelo fornecedor; o script de
+cola precisa ser escrito, revisado e mantido pelo projeto.
+
+Os comandos do toolchain do próprio projeto (`uv run pytest`, `npm test`, `make build`)
+continuam em `run:`: eles são o projeto, não cola.
+
+### Escolher a action
+
+Para cada passo de cola:
+
+1. **Procure a action** do fornecedor da ferramenta ou do destino.
+2. **Verifique na hora**: o selo de criador verificado (página da action no Marketplace), a
+   última release e a atividade do repositório. Consulte a página do Marketplace, a busca web ou
+   um MCP de documentação; `gh api repos/<dono>/<action>/releases/latest` mostra a release.
+   Selo e atividade mudam: o que vale é a consulta, registrada com fonte e data no plano, nunca
+   a lembrança.
+3. **Selo confirmado**: use, com pin por SHA (abaixo).
+4. **Selo não confirmado**: apresente a action ao usuário antes de usá-la, com o publicador, a
+   última release, a atividade do repositório e o que ela faz com os secrets que recebe. Use só
+   com o aval dele.
+5. **Action recusada ou inexistente**: rode a imagem oficial da ferramenta presa pelo digest
+   (`docker run ghcr.io/<dono>/<ferramenta>@sha256:...`), que é imutável e dispensa script de
+   instalação.
+
 ## Pinning de actions
 
-### Produção: pin por SHA
-
-- Tags (`@v4`) são mutáveis — mantenedor pode mover para um commit diferente, inclusive malicioso
-- Para workflows sensíveis (deploy, release), pin por SHA completo do commit
-- Use Dependabot ou Renovate para manter atualizado
+Toda action, verificada ou não, é presa pelo SHA completo do commit, com a versão em comentário.
+O selo garante quem publica, não o código: uma tag (`@v4`) é mutável, e o mantenedor ou quem
+comprometer a conta dele pode movê-la para outro commit.
 
 ```yaml
-# Seguro — SHA imutável
 - uses: actions/checkout@b4ffde65f46336ab88eb53be808477a3936bae11  # v4.1.1
-
-# Comum — aceitável para CI básico em actions oficiais
-- uses: actions/checkout@v4
 ```
 
-### Actions de terceiros
-
-- Prefira actions oficiais de organizações reconhecidas
-- Actions de terceiros: sempre pin por SHA
+Use Dependabot ou Renovate para manter os SHAs atualizados.
 
 ## Conditional steps
 
@@ -270,9 +291,12 @@ runs:
 - Centralize condicionais em steps ou jobs, não em cada comando shell
 
 ```yaml
-- name: Deploy to prod
+- name: Publicar imagem
   if: github.ref == 'refs/heads/main' && github.event_name == 'push'
-  run: ./deploy.sh prod
+  uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0 (consultado em 2026-12-15)
+  with:
+    push: true
+    tags: ${{ vars.REGISTRY }}/app:${{ github.sha }}
 ```
 
 ## Outputs entre jobs

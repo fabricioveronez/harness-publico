@@ -43,13 +43,17 @@ skills/pipeline-github-actions/
 - `jq`, `perl`, `python3` (para os scripts)
 - Opcional, para validação local: `actionlint`, Terraform/Ansible na versão do projeto (a skill baixa no scratchpad se faltar)
 
+## Action antes de script
+
+Passos de cola (instalar ferramenta, autenticar, implantar, esperar rollout) usam action de criador verificado no Marketplace, presa por SHA. O selo e a atividade são consultados na hora. Action sem selo confirmado só entra com o aval do usuário; recusada, vira a imagem da ferramenta presa pelo digest. Comandos do toolchain do projeto continuam em `run:`.
+
 ## Fronteira humano × Claude
 
 A skill entrega comandos `!` ou links prontos, sem tentar antes, para: gravar um secret cujo valor não está em disco, criar PAT, fazer merge de PR, apagar repositório e ampliar o escopo do `gh`. Ela não lê `.env` com `cat`/`source` e nunca imprime valores de secret.
 
 ## Skills relacionadas
 
-- **especificar-pipeline**: gera `docs/pipeline.md`, o contrato que esta skill implementa e confere ID a ID no relatório final
+- **especificar-pipeline**: gera `docs/pipeline.md`, o contrato que esta skill implementa e confere ID a ID (`GATE-`, `SEC-`, `DATA-`, `REQ-`) no relatório final
 - **docker-practices**: build e push de imagens em workflows
 - **kubernetes-practices**: manifests aplicados pelo deploy
 

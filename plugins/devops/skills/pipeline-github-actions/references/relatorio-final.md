@@ -18,6 +18,7 @@ Em pt-BR, neste formato. A tabela de resultado é por job, não por run: `skippe
 |---|---|---|---|
 | GATE-001 | Testes antes de empacotar | ✅ atendido | job `verificar` é `needs` de `publicar` |
 | SEC-003 | Credencial federada para a nuvem | ✅ atendido | OIDC com role restrita ao namespace |
+| DATA-001 | Token do registry legível só no deploy | ✅ atendido | `gh secret list --env producao` lista o secret; ausente no nível do repositório |
 | REQ-002 | Staging responde com a versão nova | ⚪ não exercitado | deploy de staging não foi disparado |
 
 ## Verificação externa

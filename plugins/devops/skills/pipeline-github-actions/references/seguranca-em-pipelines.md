@@ -352,9 +352,7 @@ SHA é imutável. Mesmo se atacante comprometer a conta, ele não consegue mover
 
 ### Compromisso prático
 
-- **Actions oficiais (`actions/*`, `github/*`):** tag major (`@v4`) é aceitável para a maioria dos casos. Confiança no GitHub.
-- **Actions de organizações reconhecidas (`docker/*`, `aws-actions/*`):** tag major OK para CI; SHA para deploy crítico.
-- **Actions de terceiros / pessoais:** **sempre SHA**. Sem exceção.
+Toda action é presa por SHA, inclusive as de criador verificado (`actions/*`, `docker/*`, `aws-actions/*`). O selo de verificado garante a identidade de quem publica, não que a tag continue apontando para o mesmo código. Action sem selo confirmado só entra com o aval do usuário (`boas-praticas-yaml.md`, seção "Action antes de script").
 
 ### Renovate / Dependabot
 
