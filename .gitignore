@@ -14,3 +14,6 @@ __pycache__/
 # Artefatos de trabalho das skills (playwright, workspaces)
 .playwright-cli/
 **/skills/*-workspace/
+
+# Lockfile gerado sem package.json
+package-lock.json
