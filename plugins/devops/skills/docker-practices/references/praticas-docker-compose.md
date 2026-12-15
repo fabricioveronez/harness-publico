@@ -97,7 +97,7 @@ Faz o serviço `api` esperar o serviço `db` estar **saudável** antes de subir.
 ```
 
 - `image:` em vez de `build:` — imagem oficial direto.
-- `db-data:/var/lib/postgresql/data` — named volume. Persiste entre `docker compose down`/`up`.
+- `db-data:/var/lib/postgresql/data` — named volume. Persiste entre `docker compose down`/`up`. **Vale até o Postgres 17.** A partir da 18, a imagem guarda os dados em `/var/lib/postgresql/<major>/docker` e recusa volume em `.../data` (`in 18+ ... /var/lib/postgresql/data (unused mount/volume)`, restart loop): monte em `/var/lib/postgresql`.
 - `healthcheck:` — define o que significa "saudável" para esse serviço. Veja seção dedicada.
 
 ```yaml
