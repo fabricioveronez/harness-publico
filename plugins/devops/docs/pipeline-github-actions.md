@@ -15,6 +15,7 @@ skills/pipeline-github-actions/
 │   ├── seguranca-em-pipelines.md       ← pull_request_target, OIDC, permissions, pinning
 │   ├── performance-e-reuso.md          ← cache, matrix, concurrency, reusable, composite
 │   ├── preflight.md                    ← o que checar antes do 1º run, com relatório pronto × falta
+│   ├── da-spec-ao-workflow.md          ← tradução de docs/pipeline.md (especificar-pipeline) para GitHub Actions
 │   ├── comandos-gh.md                  ← secrets, runs, logs, rerun, PR, PAT de dispatch
 │   └── catalogo-de-falhas.md           ← sintoma → causa → correção
 └── scripts/
@@ -25,7 +26,7 @@ skills/pipeline-github-actions/
 
 ## O fluxo
 
-0. **Mapear** workflows × gatilhos × jobs e o inventário de `secrets.*`/`vars.*`
+0. **Mapear** a especificação `docs/pipeline.md` (se existir), workflows × gatilhos × jobs e o inventário de `secrets.*`/`vars.*`
 1. **Escrever/ajustar** o YAML com as boas práticas
 2. **Validar localmente** (actionlint, terraform validate, ansible-lint)
 3. **Preflight**: plano da conta, repositório, credenciais e dependências externas checadas por API
@@ -48,6 +49,7 @@ A skill entrega comandos `!` ou links prontos, sem tentar antes, para: gravar um
 
 ## Skills relacionadas
 
+- **especificar-pipeline**: gera `docs/pipeline.md`, o contrato que esta skill implementa e confere ID a ID no relatório final
 - **docker-practices**: build e push de imagens em workflows
 - **kubernetes-practices**: manifests aplicados pelo deploy
 
@@ -70,6 +72,6 @@ O que é esse INFRA_DISPATCH_TOKEN e como eu crio?
 ## Limitações conhecidas
 
 - Específica de **GitHub Actions**: não cobre GitLab CI, Jenkins etc.
-- Não desenha a arquitetura das pipelines: brainstorm, TRD e SDD ficam com as skills do fluxo spec-driven
+- Não desenha a pipeline: o projeto dela (regras, ambientes, gates) fica com a `especificar-pipeline`
 - Merge, criação de PAT e ações destrutivas dependem do usuário (limite do harness e do próprio GitHub)
 - O catálogo de falhas reflete os casos já vividos e cresce conforme novas falhas são resolvidas

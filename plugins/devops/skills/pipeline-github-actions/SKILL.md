@@ -33,6 +33,7 @@ Siga as fases em ordem. Pule a 1 e a 2 se o workflow já está escrito e validad
 
 Antes de qualquer ação, monte o mapa (vai para o relatório final):
 
+- **Especificação da pipeline** — se `docs/pipeline.md` existir (gerado pela skill `especificar-pipeline`), ele é o contrato: leia-o primeiro e traduza cada item com `references/da-spec-ao-workflow.md`. Os IDs dele (`GATE-`, `SEC-`, `REQ-`) são conferidos no relatório final. Divergência entre o YAML existente e a especificação é defeito do YAML; se o usuário quiser mudar a regra, a mudança vai primeiro para a especificação.
 - **Workflows × gatilhos × jobs** — para cada job, em qual evento ele roda de fato (leia os `if:`). É assim que você descobre que `plan` e `lint` só rodam em PR e que um teste por dispatch vai deixá-los `skipped`.
 - **Inventário de credenciais** — `grep -rhoE '(secrets|vars)\.[A-Z0-9_]+' .github/workflows | sort -u`. Isso é a lista do que precisa existir no repositório.
 - **Repositórios envolvidos** — dispatch entre repos (`repository_dispatch`, `peter-evans/repository-dispatch`) significa dois lados para preparar e dois runs para acompanhar.
@@ -114,4 +115,4 @@ Com o run falho:
 
 ### 9. Relatório final
 
-Em pt-BR, no formato de `references/relatorio-final.md`: resultado por workflow × gatilho × job, verificação externa, correções (commits), o que não foi exercitado e pendências.
+Em pt-BR, no formato de `references/relatorio-final.md`: resultado por workflow × gatilho × job, verificação externa, correções (commits), o que não foi exercitado e pendências. Com `docs/pipeline.md`, inclua o atendimento de cada ID da especificação.

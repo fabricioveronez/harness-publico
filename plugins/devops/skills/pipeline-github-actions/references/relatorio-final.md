@@ -11,6 +11,15 @@ Em pt-BR, neste formato. A tabela de resultado é por job, não por run: `skippe
 | CI | push main | publicar | ✅ |
 | Provisionamento | workflow_dispatch | plan | ⚪ skipped — não testado |
 
+## Atendimento da especificação
+(só quando existe `docs/pipeline.md`; um ID por linha)
+
+| ID | Item | Situação | Evidência |
+|---|---|---|---|
+| GATE-001 | Testes antes de empacotar | ✅ atendido | job `verificar` é `needs` de `publicar` |
+| SEC-003 | Credencial federada para a nuvem | ✅ atendido | OIDC com role restrita ao namespace |
+| REQ-002 | Staging responde com a versão nova | ⚪ não exercitado | deploy de staging não foi disparado |
+
 ## Verificação externa
 - (o que foi conferido fora do GitHub e como: curl, certificado, portas, API do provedor, registry)
 
