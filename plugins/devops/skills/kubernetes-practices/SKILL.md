@@ -324,13 +324,17 @@ O gate é **parte do trabalho, não um extra opcional**. Dispare-o no mesmo turn
 
 Validar não é ação destrutiva. Só interrompa para perguntar se o gate precisar escrever **fora** do isolamento — criar namespace num contexto que não é descartável (`kind-*`, `k3d-*`, `minikube`, `docker-desktop`, `rancher-desktop`) ou apontar a aplicação para um recurso externo real.
 
-Quando um nível não puder rodar (sem cluster, `kubectl` sem contexto, credencial sem permissão, sem Docker ou `kind` para o cluster efêmero), **reporte o nível como não executado com o motivo** e siga com os demais. Nunca silencie: nível omitido é lido como nível aprovado.
+Quando um nível não puder rodar (sem cluster, `kubectl` sem contexto, credencial sem permissão, sem Docker ou `kind` para o cluster efêmero) ou o usuário pedir só parte do gate, **reporte o nível como não executado com o motivo** e siga com os demais. Nunca silencie: nível omitido é lido como nível aprovado.
+
+Falta do binário `kubeconform` **não** é motivo para pular o nível 1: rode-o via container (`ghcr.io/yannh/kubeconform:v0.8.0`). Ele só fica não executado sem binário **e** sem Docker. Não instale ferramentas no sistema do usuário para rodar o gate.
+
+**Antes do nível 2, confirme qual cluster é o destino.** O contexto atual do `kubectl` só conta se bater com o cluster que o TRD, o README ou a pipeline do projeto declaram, ou se o usuário confirmar — na dúvida, pergunte. Se for de outro projeto, trate como **sem cluster de destino**: não leia a versão nem rode dry-run nele.
 
 | # | Nível | Verificação | Falha |
 |---|---|---|---|
-| 1 | Esquema | `kubeconform -strict -summary -kubernetes-version <alvo>` — roda **sem cluster**; CRDs via catálogo de esquemas | para |
-| 2 | Servidor | `kubectl apply --dry-run=server` — API do cluster valida semântica, admission e imutabilidade sem persistir | para |
-| 3 | Rollout | `apply` num cluster `kind` efêmero na versão do alvo, com dependências externas substituídas → `rollout status` de cada workload e `restartCount == 0` após ~30s | para |
+| 1 | Esquema | `kubeconform -strict -summary -kubernetes-version <alvo>` — binário ou, sem ele, container; roda **sem cluster**; CRDs via catálogo de esquemas | para |
+| 2 | Servidor | `kubectl apply --dry-run=server` no cluster de destino (sem ele, no efêmero) — API do cluster valida semântica, admission e imutabilidade sem persistir | para |
+| 3 | Rollout | `apply` num cluster `kind` efêmero na versão do alvo, com dependências externas substituídas → `rollout status` de cada workload e `restartCount` lido logo após e ~30s depois | para |
 | — | Teardown | nível 2: apaga só os namespaces que o gate criou; nível 3: apaga o cluster efêmero — em `trap`, inclusive em falha | sempre |
 
 Fail-fast entre níveis.
@@ -341,11 +345,13 @@ Regras que não se negociam:
 
 - **`-strict` sempre** — sem ele, campo com nome errado (`targetport`) passa em silêncio
 - **Nunca `-ignore-missing-schemas`** — aprova como `Skipped` uma API removida (`extensions/v1beta1`) com exit 0. Para CRDs, use o catálogo de esquemas
-- **Versão do alvo lida do servidor** (`kubectl get --raw /version`), nunca de `kubectl version` — sem servidor, ele devolve a versão do cliente em silêncio
+- **Versão do alvo lida do servidor de destino** (`kubectl get --raw /version`), nunca de `kubectl version` — sem servidor, ele devolve a versão do cliente em silêncio. Sem cluster de destino, use a do TRD **normalizada para `x.y.z`**: `1.37.2-do.2` → `1.37.2`; só a minor (`1.37`) → `1.37.0` com "patch presumido" no relatório. O kubeconform recusa qualquer outra forma
 - **`--dry-run=server`, nunca `client`** — o modo client não fala com o servidor
 - **Namespace no mesmo arquivo** dá `namespaces "x" not found` no dry-run: o Namespace não persiste. Não é erro do manifest — garanta o namespace antes, só em contexto descartável (ver reference)
 - **Classifique o erro do dry-run** antes de reprovar: `is invalid`, `field is immutable`, `denied the request` são do manifest; `forbidden` (permissão ou namespace em `Terminating`), webhook que `does not support dry run`, cluster inacessível e `no matches for kind` de CRD não instalado são do ambiente
 - **Nível 3 nunca no contexto atual** — sempre num cluster criado pelo gate, com `--kubeconfig` temporário, para não sobrescrever recursos do dev nem trocar o contexto do usuário
+- **Um só `trap` para o gate inteiro** — um segundo `trap ... EXIT` substitui o primeiro e some o teardown de um dos níveis
+- **Reinício no boot ≠ restart loop** — leia o `restartCount` logo após o rollout e ~30s depois. Subindo: ❌. Parado acima de 0: classifique pela causa no `logs --previous`; se for risco aceito e documentado no projeto (ADR/TRD), ⚠️ citando a decisão, nunca ✅
 
 ### Dependências externas
 
@@ -360,7 +366,10 @@ Aplicação que depende de banco gerenciado, cache, fila, storage ou API de terc
 - **Nunca aponte a validação para o recurso real** (produção ou homologação) sem autorização explícita — subir a app roda migration e consome fila
 - **Credencial descartável** gerada na hora; o gate não lê o secret store
 - **Ligue a app ao substituto sem editar o repo** — pelo mesmo canal do endpoint: recria o Secret com o mesmo nome e chaves, `patch` no ConfigMap ou no `ExternalName`
-- **Declare as lacunas de fidelidade** — TLS com a CA do provedor, auth por IAM, extensões do banco, recursos proprietários do serviço
+- **Valor de ligação no mesmo formato do real** — mesmo scheme e parâmetros do `.env.example`/TRD (`postgresql://`, não `postgres://`); troque só host e credencial
+- **TLS:** se o destino usa `sslmode=require`, ligue TLS no substituto (certificado autoassinado) e mantenha o `sslmode`; só a verificação da CA do provedor (`verify-full`) fica como lacuna
+- **Postgres 18+:** volume do substituto em `/var/lib/postgresql`, não em `.../data` — a imagem recusa o caminho antigo
+- **Declare as lacunas de fidelidade** — verificação da CA do provedor, auth por IAM, extensões do banco, recursos proprietários do serviço
 
 Triagem detalhada, o exemplo completo com Postgres, a forma de ligar cada canal e a tabela de lacunas estão na reference.
 
@@ -368,10 +377,11 @@ Triagem detalhada, o exemplo completo com Postgres, a forma de ligar cada canal 
 
 | Situação | Níveis |
 |---|---|
-| Cluster acessível + Docker e `kind` | 1–3 (nível 2 no contexto atual, nível 3 no efêmero) |
-| Cluster acessível, sem Docker/`kind` | 1–2 (nível 3 como ⚠️ não executado) |
-| Sem cluster, com Docker e `kind` | 1–3 no cluster efêmero (nível 2 sem a comparação com o estado aplicado) |
-| Sem cluster, sem Docker/`kind` | 1 (níveis 2 e 3 como ⚠️ não executado) |
+| Cluster de destino acessível + Docker e `kind` | 1–3 (nível 2 no destino, nível 3 no efêmero) |
+| Cluster de destino acessível, sem Docker/`kind` | 1–2 (nível 3 como ⚠️ não executado) |
+| Sem cluster de destino (ou contexto de outro projeto), com Docker e `kind` | 1–3 no cluster efêmero (nível 2 sem a comparação com o estado aplicado) |
+| Sem cluster de destino, sem Docker/`kind` | 1 só com o binário `kubeconform`; sem binário e sem Docker, nenhum nível roda |
+| Sem o binário `kubeconform` | nível 1 via container |
 | Dependências externas | 1–3 com substitutos; não reproduzível no caminho do boot → nível 3 ⚠️ parcial |
 | Helm / Kustomize | 1–3 sobre a saída renderizada (`helm template`, `kustomize build`) |
 
@@ -395,9 +405,9 @@ A entrega ao usuário termina **sempre** com um relatório de duas partes. É el
 Regras do relatório:
 
 - **Evidência, não adjetivo** — a linha `Summary:` do kubeconform, a contagem de `(server dry run)`, a saída do `rollout status` e o `restartCount`, não "manifests válidos"
-- **Diga contra o quê validou** — versão de Kubernetes no nível 1, contexto e versão do servidor no nível 2, versão do cluster efêmero no nível 3
+- **Diga contra o quê validou** — versão de Kubernetes no nível 1 (e de onde veio: servidor ou TRD normalizado), contexto e versão do servidor no nível 2, versão do cluster efêmero no nível 3
 - **Cada dependência externa listada nominalmente**: origem → substituto (ou emulador), a fonte da versão (ou "versão presumida") e as lacunas de fidelidade. Aprovação contra substituto nunca aparece como ✅ puro
-- Nível **não executado** entra como `⚠️ não executado` com o motivo (`sem contexto kubectl`, `docker indisponível`)
+- Nível **não executado** entra como `⚠️ não executado` com o motivo (`sem cluster de destino`, `docker indisponível`, `fora do escopo do pedido`)
 - Recurso **parcialmente verificado** (CRD não instalado no cluster, kind pulado com `-skip`, dependência não reproduzível) é listado nominalmente — não some na contagem
 - Falha vem com a mensagem do kubeconform, do API server ou o evento/log do pod que a evidencia, nunca só ❌
 - Achados **fora do escopo** encontrados no caminho (ausência de probes ou limits, Secret com valor em texto no repo, `:latest`, schema que depende de passo manual) vão numa seção curta ao final, explicitamente marcados como **não corrigidos** — a menos que o pedido tenha sido corrigi-los

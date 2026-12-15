@@ -318,6 +318,7 @@ services:
 - Named volumes para dados persistentes (bancos, filas) — `docker compose down` preserva por padrão
 - Bind mounts para código em dev (hot reload) — não use em produção
 - `:ro` para volumes que devem ser read-only
+- Postgres 18+: volume em `/var/lib/postgresql`, não em `/var/lib/postgresql/data` — a partir da 18 a imagem oficial recusa o caminho antigo e entra em restart loop. Os exemplos com Postgres 16 desta skill usam o caminho antigo, que vale até a 17
 
 ```yaml
 services:

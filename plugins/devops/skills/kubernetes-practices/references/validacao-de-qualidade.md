@@ -6,13 +6,14 @@
 
 1. [O que esta validação verifica (e o que não verifica)](#o-que-esta-validação-verifica-e-o-que-não-verifica)
 2. [Por que três níveis](#por-que-três-níveis)
-3. [Nível 1 — Esquema com kubeconform](#nível-1--esquema-com-kubeconform)
-4. [Nível 2 — Validação pela API do cluster](#nível-2--validação-pela-api-do-cluster)
-5. [Nível 3 — Rollout em cluster efêmero](#nível-3--rollout-em-cluster-efêmero)
-6. [Dependências externas: substitutos efêmeros](#dependências-externas-substitutos-efêmeros)
-7. [Isolamento e teardown](#isolamento-e-teardown)
-8. [Adaptando ao projeto](#adaptando-ao-projeto)
-9. [Erros comuns de iniciante](#erros-comuns-de-iniciante)
+3. [Qual cluster é o destino](#qual-cluster-é-o-destino)
+4. [Nível 1 — Esquema com kubeconform](#nível-1--esquema-com-kubeconform)
+5. [Nível 2 — Validação pela API do cluster](#nível-2--validação-pela-api-do-cluster)
+6. [Nível 3 — Rollout em cluster efêmero](#nível-3--rollout-em-cluster-efêmero)
+7. [Dependências externas: substitutos efêmeros](#dependências-externas-substitutos-efêmeros)
+8. [Isolamento e teardown](#isolamento-e-teardown)
+9. [Adaptando ao projeto](#adaptando-ao-projeto)
+10. [Erros comuns de iniciante](#erros-comuns-de-iniciante)
 
 ---
 
@@ -57,20 +58,55 @@ O nível 2, por sua vez, valida o **objeto**, não o **pod rodando**. Os dois pr
 
 O nível 1 roda em qualquer lugar e barra cedo; o nível 2 dá a palavra do API server; o nível 3 prova que o workload sobe.
 
-## Nível 1 — Esquema com kubeconform
+## Qual cluster é o destino
 
-Roda **sem cluster**. Via container, zero instalação:
+O nível 2 só vale contra o cluster onde o projeto **vai rodar**. O contexto atual do `kubectl` pode ser de outro projeto: validar ali produz "validado pelo servidor" contra o cluster errado — e ainda lê dele a versão usada no nível 1.
+
+Antes de rodar, decida:
+
+- **O contexto atual é o destino** quando o nome do cluster ou do contexto bate com o que o TRD, o README ou a pipeline do projeto declaram, ou quando o usuário confirmou. Na dúvida, pergunte
+- **Caso contrário, não há cluster de destino** — não leia a versão nem faça dry-run no contexto atual. O nível 2 roda no cluster efêmero do nível 3, criado **antes** do nível 2
+
+Todo comando dos níveis 2 e 3 passa por uma função que fixa o cluster. Nenhum usa o `kubectl` puro — é isso que impede o gate de cair no contexto atual por acidente:
 
 ```bash
-docker run --rm -v "$PWD/k8s:/m:ro" ghcr.io/yannh/kubeconform:v0.8.0 \
+PROJ=$(basename "$PWD" | tr '[:upper:]_.' '[:lower:]--')-qa
+MANIFESTS="$PWD/k8s"              # diretório dos manifests do projeto, caminho absoluto
+CRIADOS=$(mktemp)                 # namespaces que o gate criar no nível 2
+
+# Escolha UM — nenhum dos dois é padrão:
+# A — contexto atual confirmado como destino
+#   CTX=$(kubectl config current-context); k2() { kubectl --context "$CTX" "$@"; }
+# B — sem cluster de destino: k2 usa o cluster efêmero do nível 3, criado antes do nível 2
+#   k2() { kubectl --kubeconfig "$KCFG" "$@"; }
+
+# um único trap para o gate inteiro
+limpar() {
+  while read -r ns; do k2 delete ns "$ns" --timeout=120s >/dev/null 2>&1; done < "$CRIADOS"
+  if [ -n "${KCFG:-}" ]; then kind delete cluster --name "$PROJ" --kubeconfig "$KCFG" >/dev/null 2>&1; rm -f "$KCFG"; fi
+  rm -f "$CRIADOS"
+}
+trap limpar EXIT
+```
+
+**Um só `trap` para o gate.** Um segundo `trap ... EXIT` no mesmo shell **substitui** o primeiro: se o nível 3 registrar o próprio trap, o teardown dos namespaces do nível 2 some — e vice-versa, o cluster efêmero fica de pé.
+
+## Nível 1 — Esquema com kubeconform
+
+Roda **sem cluster**. Com o binário, se `command -v kubeconform` o encontrar:
+
+```bash
+kubeconform -strict -summary -kubernetes-version "$K8S_VERSION" "$MANIFESTS"
+```
+
+**Sem o binário, use o container** — zero instalação, mesmo resultado:
+
+```bash
+docker run --rm -v "$MANIFESTS:/m:ro" ghcr.io/yannh/kubeconform:v0.8.0 \
   -strict -summary -kubernetes-version "$K8S_VERSION" /m
 ```
 
-Ou com o binário (release em `github.com/yannh/kubeconform`):
-
-```bash
-kubeconform -strict -summary -kubernetes-version "$K8S_VERSION" k8s/
-```
+Falta do binário **não** é motivo para pular o nível. Ele só entra como `⚠️ não executado` quando não há binário **nem** Docker — motivo: `kubeconform ausente e docker indisponível`. Não instale ferramenta no sistema do usuário para rodar o gate.
 
 Saída de referência, com os manifests do encontros-tech:
 
@@ -92,17 +128,25 @@ Erro de digitação em nome de campo é o erro mais comum em YAML de Kubernetes.
 
 ### Pine a versão do Kubernetes
 
-Sem `-kubernetes-version`, o kubeconform valida contra o esquema `master` — a versão em desenvolvimento, não a do seu cluster. API removida numa versão e presente em outra só é detectada se a versão for a do alvo. Quando houver cluster, leia a versão **do servidor**:
+Sem `-kubernetes-version`, o kubeconform valida contra o esquema `master` — a versão em desenvolvimento, não a do seu cluster. API removida numa versão e presente em outra só é detectada se a versão for a do alvo. Quando o contexto atual for o destino ([seção anterior](#qual-cluster-é-o-destino)), leia a versão **do servidor**:
 
 ```bash
-K8S_VERSION=$(kubectl get --raw /version | sed -n 's/.*"gitVersion": *"v\([0-9.]*\).*/\1/p')
+K8S_VERSION=$(k2 get --raw /version | sed -n 's/.*"gitVersion": *"v\([0-9.]*\).*/\1/p')
 # 1.35.0 — o endpoint /version só existe no servidor
 [ -n "$K8S_VERSION" ] || echo "versão do servidor não lida — não caia para a do cliente"
 ```
 
 Não use `kubectl version -o json`: com o servidor inacessível, o JSON traz só o `clientVersion`, e qualquer parser que pegue "o último `gitVersion`" devolve a versão do kubectl em silêncio — o nível 1 valida contra a versão errada e aprova.
 
-Sem cluster, use a versão do ambiente de destino escrita no TRD/README do projeto. Pine também a tag da imagem do kubeconform: um gate que reprova `image: ...:latest` não pode rodar em `:latest`.
+Sem cluster de destino, use a versão escrita no TRD/README do projeto, **normalizada para `x.y.z`**. O kubeconform recusa qualquer outra forma (`is not a valid version ... full version x.y.z`, exit 1):
+
+| Escrito no projeto | Use | Registre no relatório |
+|---|---|---|
+| `1.37.2-do.2`, `1.30.2-eks-1234`, `1.31.1-gke.100` | `1.37.2`, `1.30.2`, `1.31.1` — sem o sufixo do provedor | a versão original e a normalizada |
+| só a minor: `1.37`, "DOKS 1.37" | `1.37.0` | **patch presumido** |
+| nada | pergunte; sem resposta, a última minor estável | **versão presumida** |
+
+Pine também a tag da imagem do kubeconform: um gate que reprova `image: ...:latest` não pode rodar em `:latest`.
 
 ### CRDs: catálogo, nunca `-ignore-missing-schemas`
 
@@ -119,7 +163,7 @@ A saída certa é apontar um catálogo de esquemas de CRD **depois** do padrão:
 kubeconform -strict -summary -kubernetes-version "$K8S_VERSION" \
   -schema-location default \
   -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' \
-  k8s/
+  "$MANIFESTS"
 # Summary: 12 resources found in 6 files - Valid: 12, Invalid: 0, Errors: 0, Skipped: 0
 ```
 
@@ -127,12 +171,14 @@ A saída errada é `-ignore-missing-schemas`. Ela não distingue "CRD sem esquem
 
 ### Rede
 
-Os esquemas são baixados de `raw.githubusercontent.com` na hora. Em CI sem internet ou atrás de proxy, espelhe os esquemas localmente e passe `-schema-location` para o diretório. Falha de download aparece como `Errors`, não como `Invalid` — leia a mensagem antes de culpar o manifest.
+Os esquemas são baixados de `raw.githubusercontent.com` na hora — e, na forma via container, a imagem vem de `ghcr.io`. Em CI sem internet ou atrás de proxy, espelhe os dois: a imagem num registry interno e os esquemas num diretório passado em `-schema-location`. Falha de download aparece como `Errors`, não como `Invalid` — leia a mensagem antes de culpar o manifest.
+
+Se **todos** os recursos, inclusive os nativos (Deployment, Service), caem em `could not find schema`, o problema não é CRD: é a versão. Não existe esquema publicado para ela — confira o `K8S_VERSION`.
 
 ## Nível 2 — Validação pela API do cluster
 
 ```bash
-kubectl apply --dry-run=server -f k8s/
+k2 apply --dry-run=server -f "$MANIFESTS"
 ```
 
 O API server executa o caminho completo de um `apply` — decodificação estrita, validação, defaults, admission webhooks, comparação com o objeto já existente — e **não persiste nada**. A saída de sucesso é uma linha por recurso com o sufixo `(server dry run)`:
@@ -146,7 +192,7 @@ Critério: **exit 0 aprova.** Exit diferente de 0 exige classificar cada erro (a
 
 **É `--dry-run=server`, nunca `--dry-run=client`.** O modo client não fala com o servidor: só monta o objeto localmente. Ele não pega nada que o kubeconform já não pegue — é um nível 2 de mentira.
 
-**Contra qual cluster:** o do contexto atual do `kubectl`, quando houver — é ali que vale a comparação com o que já está aplicado. Sem contexto, rode o nível 2 contra o cluster efêmero do nível 3 (perde só a checagem de imutabilidade contra o estado existente).
+**Contra qual cluster:** o de destino, decidido [antes](#qual-cluster-é-o-destino) — é ali que vale a comparação com o que já está aplicado. Sem cluster de destino, o `k2` aponta para o cluster efêmero do nível 3: o nível 2 roda igual, só perde a checagem de imutabilidade contra o estado existente. Registre no relatório contra qual dos dois rodou.
 
 ### A armadilha do Namespace no mesmo arquivo
 
@@ -160,33 +206,39 @@ Error from server (NotFound): ... namespaces "encontros-tech" not found
 
 O Namespace "foi criado" — em dry-run, ou seja, não foi. Todos os recursos dentro dele falham com `NotFound`. O manifest está correto; o erro é da validação.
 
-Resolução: antes do dry-run, garantir que os namespaces referenciados pelos manifests existem. Criar namespace **é escrita no cluster** — por isso o bloco só cria em contexto descartável e registra o que criou para o teardown:
+Resolução: antes do dry-run, garantir que os namespaces referenciados pelos manifests existem. Criar namespace **é escrita no cluster** — por isso o bloco só cria em cluster descartável e registra o que criou em `$CRIADOS`, que o `limpar` apaga no fim:
 
 ```bash
-CTX=$(kubectl config current-context)
-CRIADOS=$(mktemp)
-trap 'while read -r ns; do kubectl --context "$CTX" delete ns "$ns" --timeout=120s >/dev/null 2>&1; done < "$CRIADOS"; rm -f "$CRIADOS"' EXIT
-
-case "$CTX" in
+case "${CTX:-kind-$PROJ}" in      # sem CTX (caso B), o alvo é o cluster efêmero
   kind-*|k3d-*|minikube|docker-desktop|rancher-desktop) PODE_CRIAR=1 ;;
   *) PODE_CRIAR=0 ;;
 esac
 
-# um namespace por linha; o 2>/dev/null cala o erro de CRD não instalado, que não importa aqui
-NS_LIST=$(kubectl --context "$CTX" create --dry-run=client -f k8s/ -o jsonpath='{.metadata.namespace}{"\n"}' 2>/dev/null \
+# um namespace por linha. O --dry-run=client ainda consulta o servidor (discovery):
+# só o erro de CRD não instalado pode ser ignorado; falha de conexão para o nível
+ERR=$(mktemp)
+NS_LIST=$(k2 create --dry-run=client -f "$MANIFESTS" -o jsonpath='{.metadata.namespace}{"\n"}' 2>"$ERR" \
   | sort -u | sed '/^$/d')
+if grep -v -e 'no matches for kind' -e 'ensure CRDs are installed' "$ERR" | grep -q .; then
+  cat "$ERR"; echo "namespaces não lidos: nível 2 ⚠️ não executado"
+fi
+rm -f "$ERR"
 
 for ns in $NS_LIST; do
-  kubectl --context "$CTX" get ns "$ns" >/dev/null 2>&1 && continue
+  k2 get ns "$ns" >/dev/null 2>&1 && continue
   if [ "$PODE_CRIAR" = 1 ]; then
-    kubectl --context "$CTX" create ns "$ns" && echo "$ns" >> "$CRIADOS"
+    k2 create ns "$ns" --save-config && echo "$ns" >> "$CRIADOS"
   else
-    echo "namespace $ns ausente em $CTX (não descartável): recursos dele ficam ⚠️ não verificados pelo servidor"
+    echo "namespace $ns ausente no destino (não descartável): recursos dele ficam ⚠️ não verificados pelo servidor"
   fi
 done
 ```
 
-O `--context` explícito em toda chamada impede que uma troca de contexto no meio do gate faça o teardown apagar namespace no cluster errado. Fora de contexto descartável, o gate não cria: pergunte antes ou reporte os recursos daquele namespace como não verificados — nunca crie sozinho.
+Três detalhes:
+
+- **Não cale o stderr inteiro.** Apesar do `client`, o comando baixa o discovery do servidor. Sem servidor, ele falha com `connection refused`; com `2>/dev/null`, a lista sai **vazia em silêncio** e o gate segue como se não houvesse namespace a criar
+- **`--save-config`** grava a anotação de `apply`. Sem ela, o `apply` do Namespace logo depois avisa `missing the kubectl.kubernetes.io/last-applied-configuration annotation` — inofensivo, mas parece falha
+- **Fora de cluster descartável, o gate não cria:** pergunte antes ou reporte os recursos daquele namespace como não verificados — nunca crie sozinho
 
 ### Classificando os erros do dry-run
 
@@ -219,13 +271,10 @@ Sem o gate, esse erro aparece no meio do deploy em CD. Com o gate, aparece antes
 
 ## Nível 3 — Rollout em cluster efêmero
 
-O nível 3 aplica os manifests **de verdade** e espera os workloads subirem. Como isso grava no cluster, ele **nunca roda no contexto atual do usuário** — nem em `kind-*` de desenvolvimento, onde poderia sobrescrever recursos do dev. O gate cria um cluster próprio, com kubeconfig próprio, e o destrói no `trap`:
+O nível 3 aplica os manifests **de verdade** e espera os workloads subirem. Como isso grava no cluster, ele **nunca roda no contexto atual do usuário** — nem em `kind-*` de desenvolvimento, onde poderia sobrescrever recursos do dev. O gate cria um cluster próprio, com kubeconfig próprio, e o destrói no `limpar` registrado [no início](#qual-cluster-é-o-destino) — não registre outro `trap`:
 
 ```bash
-PROJ=$(basename "$PWD" | tr '[:upper:]_.' '[:lower:]--')-qa
 KCFG=$(mktemp)
-trap 'kind delete cluster --name "$PROJ" --kubeconfig "$KCFG" >/dev/null 2>&1; rm -f "$KCFG"' EXIT
-
 kind create cluster --name "$PROJ" --kubeconfig "$KCFG" \
   --image "kindest/node:v$K8S_VERSION" --wait 120s
 k() { kubectl --kubeconfig "$KCFG" "$@"; }
@@ -240,17 +289,19 @@ Três decisões embutidas:
 ### Sequência
 
 ```bash
-# 1. imagens: a que foi buildada localmente não existe no registry — carregue no nó
-kind load docker-image "$IMG" --name "$PROJ"   # $IMG: cada image: dos manifests que não vem de registry público
+# 1. imagens: toda imagem buildada localmente entra no nó com o NOME EXATO do manifest.
+#    Vale também para nome de registry público ainda não publicado (ex.: docker.io/org/app:0.1.0)
+docker tag "$IMG_LOCAL" "$IMG_MANIFEST"          # só se o build usou outro nome
+kind load docker-image "$IMG_MANIFEST" --name "$PROJ"
 
 # 2. namespaces dos manifests (no cluster efêmero tudo é descartável)
-for ns in $NS_LIST; do k create ns "$ns" 2>/dev/null; done
+for ns in $NS_LIST; do k get ns "$ns" >/dev/null 2>&1 || k create ns "$ns" --save-config; done
 
 # 3. substitutos das dependências externas + Secrets que apontam para eles
 #    (seção seguinte) — ANTES do apply, para o primeiro pod já nascer ligado
 
 # 4. aplicar
-k apply -f k8s/
+k apply -f "$MANIFESTS"
 
 # 5. esperar cada workload
 for d in $(k get deploy,sts,ds -A -l '!gate-qa' -o jsonpath='{range .items[*]}{.metadata.namespace}/{.kind}/{.metadata.name}{"\n"}{end}' \
@@ -260,16 +311,19 @@ for d in $(k get deploy,sts,ds -A -l '!gate-qa' -o jsonpath='{range .items[*]}{.
 done
 # Jobs (migrations, seeds): k -n "$ns" wait --for=condition=complete job/<nome> --timeout=180s
 
-# 6. sustentação: espere ~30s e leia reinícios e prontidão
-sleep 30
-k get pods -A -l '!gate-qa' -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name} ready={.status.containerStatuses[*].ready} restarts={.status.containerStatuses[*].restartCount}{"\n"}{end}' \
-  | grep -v '^kube-system/\|^local-path-storage/'
+# 6. sustentação: leia reinícios e prontidão logo após o rollout (t0) e ~30s depois (t1)
+pods() { k get pods -A -l '!gate-qa' -o jsonpath='{range .items[*]}{.metadata.namespace}/{.metadata.name} ready={.status.containerStatuses[*].ready} restarts={.status.containerStatuses[*].restartCount}{"\n"}{end}' \
+  | grep -v '^kube-system/\|^local-path-storage/'; }
+T0=$(mktemp); T1=$(mktemp)
+pods > "$T0"; sleep 30; pods > "$T1"
+diff "$T0" "$T1"; cat "$T1"; rm -f "$T0" "$T1"
 ```
 
 Critério:
 
 - **Todo `rollout status` com exit 0** e todo Job de migração `complete`
-- **`restartCount == 0` e `ready=true` em todos os containers** depois de ~30s — mesmo raciocínio do nível 5 do gate Docker: restart loop precisa de tempo para aparecer, e um rollout "completo" no primeiro start não prova sustentação
+- **`restartCount == 0` e `ready=true` em todos os containers** em t1 — mesmo raciocínio do nível 5 do gate Docker: restart loop precisa de tempo para aparecer, e um rollout "completo" no primeiro start não prova sustentação
+- As duas leituras separam os casos: contador **subindo entre t0 e t1** é restart loop (❌); contador **parado acima de 0** é reinício só no boot — classifique pela causa no `logs --previous` (tabela abaixo)
 - Pods dos substitutos (label `gate-qa`) ficam fora da contagem: eles são ambiente, não o que está sendo validado
 
 Na falha, a explicação vem de `k -n <ns> describe pod <pod>` (seção `Events`) e de `k -n <ns> logs <pod> --previous` — eventos dizem **por que** o pod não subiu (`CreateContainerConfigError`, `ImagePullBackOff`, `Insufficient memory`), logs dizem por que a aplicação morreu.
@@ -285,6 +339,9 @@ Na falha, a explicação vem de `k -n <ns> describe pod <pod>` (seção `Events`
 | `ImagePullBackOff` / `ErrImagePull` | imagem não carregada, registry privado sem pull secret, ou `imagePullPolicy: Always` ignorando a imagem carregada | ambiente — carregue com `kind load` ou reporte ⚠️ não executado |
 | `Pending` com `Insufficient cpu/memory` | nó do kind menor que a soma dos requests | ambiente — reporte; não reduza os requests do manifest para passar |
 | `CrashLoopBackOff` com `connection refused`/timeout para host externo | dependência externa não substituída | ⚠️ parcial — veja a seção seguinte |
+| `CrashLoopBackOff` com erro de conexão **com o substituto** (`NoSuchModuleError`, `SSL was required`, autenticação) | valor de ligação montado errado pelo gate | ambiente — corrija o Secret do gate (ver regras dos substitutos); não culpe o manifest |
+| reinício só no boot (contador parado entre t0 e t1) cuja causa é **risco aceito e documentado** no projeto (ADR, TRD) — ex.: corrida de `create_all` entre réplicas | comportamento conhecido da app | ⚠️ citando a decisão (`reinício no boot — risco aceito no ADR 003`); nunca ✅ |
+| reinício só no boot **sem** causa documentada | app ou manifest | ❌ reprova — evidência no `logs --previous` |
 | `no matches for kind` | CRD não instalado no cluster efêmero | ⚠️ parcial — recurso validado só nos níveis 1–2 |
 
 ## Dependências externas: substitutos efêmeros
@@ -319,6 +376,8 @@ Para os não reproduzíveis, o rollout ainda vale se o boot não depende deles (
 - **Nunca aponte a validação para o recurso real** — nem produção, nem homologação, sem autorização explícita do usuário. Subir a aplicação roda migration, consumer consome mensagem real, job dispara e-mail. O nível 3 existe justamente para não precisar disso
 - **Credencial descartável gerada na hora** (`openssl rand -hex 16`), nunca copiada da real. O gate não lê o secret store
 - **Mesmo engine e mesma major** do serviço gerenciado. Se a versão não está escrita em lugar nenhum do projeto, use a major estável mais recente e marque no relatório como **versão presumida**
+- **O valor de ligação tem o mesmo formato do valor real.** Monte a connection string do substituto copiando o formato que o projeto documenta (`.env.example`, TRD): mesmo scheme, mesmos parâmetros de query. Troque só host, credencial e o que uma lacuna de fidelidade obrigar. `postgres://` no lugar de `postgresql://` derruba o SQLAlchemy 2 com `NoSuchModuleError: Can't load plugin: sqlalchemy.dialects:postgres` — e a tabela de falhas levaria a culpar o manifest
+- **Volume no caminho da versão da imagem**: a partir do Postgres 18, a imagem oficial guarda os dados em `/var/lib/postgresql/<major>/docker` e **recusa** volume em `/var/lib/postgresql/data` (`in 18+ ... /var/lib/postgresql/data (unused mount/volume)`, restart loop). Monte o volume em `/var/lib/postgresql` — funciona em todas as majors
 - **Extensões contam como versão**: se o banco usa PostGIS ou pgvector, o substituto é `postgis/postgis` ou `pgvector/pgvector` na mesma major — `postgres` puro faz a migration falhar e o gate culpar o manifest à toa
 - **Mínimo e sem persistência**: uma réplica, `emptyDir`, requests baixos, label `gate-qa`. O substituto não imita a produção em escala — ele só prova que a app se liga, migra e sobe
 - **Migrations rodam pelo caminho do projeto.** Se o repo tem Job ou initContainer de migration, ele roda contra o substituto naturalmente. Se a app espera o schema pronto e o repo não tem mecanismo de migration, a readiness falha: reporte ⚠️ parcial ("schema não provisionado pelos manifests") e liste como achado — o deploy depende de passo manual
@@ -335,7 +394,7 @@ O manifest do repositório não muda. A troca acontece só no cluster efêmero, 
 | Service `ExternalName` | `k patch svc <nome> -p '{"spec":{"externalName":"qa-postgres.<ns>.svc.cluster.local"}}'` |
 | valor literal em `env:` do Deployment | `k set env deploy/<nome> CHAVE=<valor do substituto>` depois do `apply` |
 
-Exemplo — app que lê `DATABASE_URL` da chave `database-url` do Secret `encontros-tech-db`, e o Terraform diz RDS Postgres 16:
+Exemplo — o encontros-tech lê `DATABASE_URL` e `SECRET_KEY` das chaves `database-url` e `secret-key` do Secret `encontros-tech-secrets`, que não está no repo. O TRD diz Postgres 18 gerenciado da DigitalOcean, com `postgresql://...?sslmode=require`:
 
 ```bash
 NS=encontros-tech
@@ -356,7 +415,11 @@ spec:
     spec:
       containers:
         - name: postgres
-          image: postgres:16        # ← RDS Postgres 16 (engine_version no terraform)
+          image: postgres:18        # ← DO Managed Postgres 18 (TRD). Tag Debian: traz o certificado snakeoil
+          # TLS ligado porque o destino usa sslmode=require — assim a app sobe com o sslmode original
+          args: ["-c", "ssl=on",
+                 "-c", "ssl_cert_file=/etc/ssl/certs/ssl-cert-snakeoil.pem",
+                 "-c", "ssl_key_file=/etc/ssl/private/ssl-cert-snakeoil.key"]
           env:
             - {name: POSTGRES_PASSWORD, value: "$DB_PASS"}
             - {name: POSTGRES_DB, value: app}
@@ -364,7 +427,7 @@ spec:
           readinessProbe:
             exec: {command: [pg_isready, -U, postgres]}
             periodSeconds: 2
-          volumeMounts: [{name: data, mountPath: /var/lib/postgresql/data}]
+          volumeMounts: [{name: data, mountPath: /var/lib/postgresql}]   # não .../data: o 18+ recusa
       volumes: [{name: data, emptyDir: {}}]
 ---
 apiVersion: v1
@@ -378,11 +441,13 @@ spec:
 EOF
 k -n "$NS" rollout status deploy/qa-postgres --timeout=120s
 
-k -n "$NS" create secret generic encontros-tech-db \
-  --from-literal=database-url="postgres://postgres:$DB_PASS@qa-postgres.$NS.svc.cluster.local:5432/app?sslmode=disable"
+# mesmo formato do .env.example: scheme postgresql://, mesmo sslmode do destino
+k -n "$NS" create secret generic encontros-tech-secrets \
+  --from-literal=database-url="postgresql://postgres:$DB_PASS@qa-postgres.$NS.svc.cluster.local:5432/app?sslmode=require" \
+  --from-literal=secret-key="$(openssl rand -hex 32)"
 ```
 
-A senha em `env:` literal violaria as regras desta skill num manifest de verdade; aqui ela é aceitável porque o substituto, a senha e o cluster deixam de existir no `trap`.
+A senha em `env:` literal violaria as regras desta skill num manifest de verdade; aqui ela é aceitável porque o substituto, a senha e o cluster deixam de existir no `limpar`.
 
 ### 5. Lacunas de fidelidade
 
@@ -390,7 +455,8 @@ Substituto aprovado não é serviço gerenciado aprovado. Algumas diferenças mu
 
 | Lacuna | Por que importa | Como tratar |
 |---|---|---|
-| TLS obrigatório com a CA do provedor (`sslmode=verify-full`, `rediss://`) | o substituto não tem o certificado; trocar para `sslmode=disable` valida uma configuração diferente | ligue sem TLS e declare "TLS não validado" |
+| TLS obrigatório **sem** verificar a CA (`sslmode=require`) | sem TLS no substituto, a app morre com `server does not support SSL, but SSL was required` | **ligue TLS no substituto** (certificado autoassinado, como no exemplo) e mantenha o `sslmode` original — a lacuna some |
+| TLS com verificação da CA do provedor (`sslmode=verify-ca`/`verify-full`, `rediss://` com CA) | o substituto não tem o certificado do provedor | ligue com `sslmode=require` e declare "verificação da CA não validada" |
 | Autenticação por IAM (RDS IAM auth, IRSA, Workload Identity) | a app busca credencial no provedor; não existe no cluster efêmero | ⚠️ parcial se o boot depende disso |
 | Recurso proprietário do serviço (Aurora Data API, DynamoDB Streams, regras específicas do Cosmos) | a imagem oficial ou o emulador não implementa | ⚠️ parcial — liste o recurso |
 | Rede privada, VPC endpoint, allowlist de IP | o caminho de rede real nunca é exercitado | fora do escopo — só o deploy real prova |
@@ -400,12 +466,12 @@ Substituto aprovado não é serviço gerenciado aprovado. Algumas diferenças mu
 | Nível | Onde roda | O que pode escrever | Teardown |
 |---|---|---|---|
 | 1 | local, sem cluster | nada | — |
-| 2 | contexto atual do `kubectl` (ou o cluster efêmero) | só namespace ausente, e só em contexto descartável | apaga os namespaces que o próprio gate criou |
+| 2 | cluster de destino confirmado (ou, sem ele, o cluster efêmero) | só namespace ausente, e só em contexto descartável | apaga os namespaces que o próprio gate criou |
 | 3 | cluster efêmero criado pelo gate | qualquer coisa — o cluster é dele | `kind delete cluster` |
 
-`--dry-run=server` não grava nada: é seguro em qualquer cluster, inclusive produção, desde que a credencial seja a de quem já poderia aplicar. Mas o nível 2 roda no contexto atual — **registre o contexto no relatório**. "Validado pelo servidor" sem dizer **qual** servidor não é evidência.
+`--dry-run=server` não grava nada: é seguro em qualquer cluster, inclusive produção, desde que a credencial seja a de quem já poderia aplicar. Mas confirme que o contexto é o **destino do projeto** antes de usá-lo, e **registre o contexto no relatório**. "Validado pelo servidor" sem dizer **qual** servidor não é evidência.
 
-No nível 2, contextos descartáveis são `kind-*`, `k3d-*`, `minikube`, `docker-desktop` e `rancher-desktop`; em qualquer outro, o gate não cria namespace. O `delete` do teardown **espera** o namespace sumir (`--timeout`, não `--wait=false`): namespace apagado fica em `Terminating` por alguns segundos, e um dry-run nesse intervalo falha com `unable to create new content in namespace x because it is being terminated` — é o que acontece ao rodar o gate duas vezes seguidas se o teardown não esperar. O `trap` só apaga o que está em `$CRIADOS`. Confira com `kubectl get ns` antes e depois: a lista tem que ficar idêntica.
+No nível 2, contextos descartáveis são `kind-*`, `k3d-*`, `minikube`, `docker-desktop` e `rancher-desktop`; em qualquer outro, o gate não cria namespace. O `delete` do teardown **espera** o namespace sumir (`--timeout`, não `--wait=false`): namespace apagado fica em `Terminating` por alguns segundos, e um dry-run nesse intervalo falha com `unable to create new content in namespace x because it is being terminated` — é o que acontece ao rodar o gate duas vezes seguidas se o teardown não esperar. O `limpar` só apaga o que está em `$CRIADOS`. Confira com `kubectl get ns` antes e depois: a lista tem que ficar idêntica.
 
 No nível 3, o teardown é apagar o cluster inteiro. Confira `kind get clusters` antes e depois, e que `kubectl config current-context` do usuário não mudou.
 
@@ -413,10 +479,12 @@ No nível 3, o teardown é apagar o cluster inteiro. Confira `kind get clusters`
 
 | Situação | Níveis | Observação |
 |---|---|---|
-| Cluster acessível + Docker e kind disponíveis | 1–3 | caso completo: nível 2 no contexto atual, nível 3 no efêmero |
+| Cluster de destino acessível + Docker e kind disponíveis | 1–3 | caso completo: nível 2 no destino, nível 3 no efêmero |
 | Cluster acessível, sem Docker ou sem kind | 1–2 | nível 3 entra como ⚠️ não executado, com o motivo |
-| Sem cluster, com Docker e kind | 1–3 | nível 2 roda no cluster efêmero, sem a comparação com o estado aplicado |
-| Sem cluster, sem Docker/kind | 1 | níveis 2 e 3 entram como ⚠️ não executado |
+| Sem cluster de destino (ou contexto atual de outro projeto), com Docker e kind | 1–3 | nível 2 roda no cluster efêmero, sem a comparação com o estado aplicado |
+| Sem cluster, sem Docker/kind | 1 só com o binário `kubeconform` | níveis 2 e 3 ⚠️ não executado; sem binário e sem Docker, o nível 1 também |
+| Sem o binário `kubeconform` | 1 via container | não é motivo para pular o nível |
+| Usuário pediu só alguns níveis | os pedidos | os demais entram como ⚠️ não executado — `fora do escopo do pedido` |
 | App com dependências externas | 1–3 | substitutos conforme a triagem; não reproduzíveis → nível 3 ⚠️ parcial se o boot depende delas |
 | Manifests com CRDs | 1 com catálogo de CRDs; 2–3 | CRD ausente no cluster → recurso ⚠️ parcial nos níveis 2 e 3 |
 | Helm / Kustomize | 1–3 sobre a saída renderizada | valide o que vai ser aplicado, não o template |
@@ -431,6 +499,14 @@ O Namespace foi "criado" em dry-run — ou seja, não existe. Veja [a armadilha 
 ### "O kubeconform aprovou e o `kubectl apply` falhou"
 
 Esperado: o esquema não conhece regras semânticas (selector × labels, requests × limits, imutabilidade). É exatamente para isso que existe o nível 2. Nível 1 verde não é aprovação.
+
+### "A app não conecta no substituto"
+
+O valor de ligação foi montado fora do formato real. `postgres://` em vez de `postgresql://` (o SQLAlchemy 2 recusa), `sslmode=require` contra substituto sem TLS, chave do Secret com outro nome. Copie o formato do `.env.example`/TRD e troque só host e credencial. É erro do gate, não do manifest.
+
+### "O Postgres substituto fica em restart loop"
+
+Postgres 18+ com volume em `/var/lib/postgresql/data`. A imagem recusa esse caminho a partir da 18; monte em `/var/lib/postgresql`.
 
 ### "O dry-run aprovou e o pod não sobe"
 
