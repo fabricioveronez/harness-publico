@@ -1,11 +1,13 @@
 ---
 name: kubernetes-practices
-description: "Boas práticas e padrões de qualidade para manifests Kubernetes (YAML) na perspectiva de app developer. Use esta skill sempre que estiver escrevendo, revisando ou modificando arquivos YAML com `kind:` (Deployment, Service, Pod, ConfigMap, Secret, Ingress, HPA, PodDisruptionBudget) ou `apiVersion:` de APIs K8s (apps/, networking.k8s.io/, autoscaling/, policy/, v1 core), arquivos em diretórios `k8s/`, `manifests/` ou `kubernetes/`, ou executando comandos `kubectl`. Cobre labels, deployments, services, probes, resource limits, ConfigMaps/Secrets, HPA, security context e ingress. Ativar mesmo quando o usuário não pedir explicitamente por 'boas práticas' — basta a tarefa envolver manifests K8s. Não cobre Helm, Kustomize, cluster operator (RBAC, network policies, admission controllers) nem instalação de cluster."
+description: "Boas práticas e padrões de qualidade para manifests Kubernetes (YAML) na perspectiva de app developer. Use esta skill sempre que estiver escrevendo, revisando ou modificando arquivos YAML com `kind:` (Deployment, Service, Pod, ConfigMap, Secret, Ingress, HPA, PodDisruptionBudget) ou `apiVersion:` de APIs K8s (apps/, networking.k8s.io/, autoscaling/, policy/, v1 core), arquivos em diretórios `k8s/`, `manifests/` ou `kubernetes/`, ou executando comandos `kubectl`. Cobre labels, deployments, services, probes, resource limits, ConfigMaps/Secrets, HPA, security context e ingress, e um gate de validação com kubeconform (esquema, sem cluster) e dry-run no servidor (API do cluster). Ativar mesmo quando o usuário não pedir explicitamente por 'boas práticas' ou 'validação' — basta a tarefa envolver criar, revisar ou verificar manifests K8s. O gate roda automaticamente sempre que manifests forem criados, alterados ou revisados, e a entrega termina num relatório de criação e validação com evidências por nível. Não cobre Helm, Kustomize, cluster operator (RBAC, network policies, admission controllers) nem instalação de cluster."
 ---
 
 # Kubernetes Practices
 
 Guia prescritivo de boas práticas para manifests Kubernetes na perspectiva de app developer (quem deploya apps em clusters existentes). Aplique estas convenções diretamente ao código sem explicar cada decisão — o objetivo é consistência, disponibilidade e eficiência, não ensinar conceitos.
+
+O documento termina com a **validação de qualidade**: escrever o manifest é metade do trabalho; a outra metade é provar que o cluster o aceita.
 
 ## Quando aprofundar
 
@@ -17,6 +19,7 @@ Os guias em `references/` aprofundam o "porquê" das práticas e cobrem casos do
 | Configurando primeiras probes, pod entra em CrashLoopBackOff, rolling update derruba tráfego, pensando em PDB | `references/probes-e-resiliencia.md` |
 | Definindo requests/limits, pod fica em Pending, OOMKilled aparece, configurando HPA, organizando namespaces | `references/recursos-e-scheduling.md` |
 | Injetando primeira variável, mudando ConfigMap e app não viu, montando certificados, pensando em rotação | `references/configuracao-e-secrets.md` |
+| Executando o gate de validação, manifests com CRDs, ou o gate falhou e não está claro se é o manifest ou o ambiente | `references/validacao-de-qualidade.md` |
 
 ## Labels e selectors
 
@@ -306,6 +309,75 @@ spec:
                   name: http
 ```
 
+## Validação de qualidade
+
+Verifica que o **cluster aceita os manifests** — esquema correto para a versão de Kubernetes do alvo e aprovação pela API do servidor. Não sobe pods, não testa a imagem e não cobra presença de probes nem de resources: isso é política de escrita (seções acima), não validação.
+
+**A validação é não-invasiva:** não altera os manifests e não persiste nada no cluster — o nível 2 roda em `--dry-run=server`. A única escrita possível é criar namespace ausente, e só em contexto descartável (ver reference).
+
+### Quando executar — automático, sem esperar o pedido
+
+O gate é **parte do trabalho, não um extra opcional**. Dispare-o no mesmo turno, sem perguntar antes, sempre que:
+
+- criar ou alterar qualquer manifest Kubernetes
+- o usuário pedir revisão de manifests existentes — dizer "está bom" sem rodar o gate é palpite
+
+Validar não é ação destrutiva. Só interrompa para perguntar se o gate precisar escrever **fora** do isolamento — criar namespace num contexto que não é descartável (`kind-*`, `k3d-*`, `minikube`, `docker-desktop`, `rancher-desktop`).
+
+Quando um nível não puder rodar (sem cluster, `kubectl` sem contexto, credencial sem permissão), **reporte o nível como não executado com o motivo** e siga com os demais. Nunca silencie: nível omitido é lido como nível aprovado.
+
+| # | Nível | Verificação | Falha |
+|---|---|---|---|
+| 1 | Esquema | `kubeconform -strict -summary -kubernetes-version <alvo>` — roda **sem cluster**; CRDs via catálogo de esquemas | para |
+| 2 | Servidor | `kubectl apply --dry-run=server` — API do cluster valida semântica, admission e imutabilidade sem persistir | para |
+| — | Teardown | apaga só os namespaces que o próprio gate criou, em `trap`, inclusive em falha | sempre |
+
+Fail-fast entre níveis.
+
+**Os dois níveis não são redundantes.** O kubeconform aprova `selector` que não casa com os labels do template, `requests.memory` maior que `limits.memory` e mudança em campo imutável — só o API server conhece essas regras. E o dry-run exige cluster. Nível 1 verde não é aprovação.
+
+Regras que não se negociam:
+
+- **`-strict` sempre** — sem ele, campo com nome errado (`targetport`) passa em silêncio
+- **Nunca `-ignore-missing-schemas`** — aprova como `Skipped` uma API removida (`extensions/v1beta1`) com exit 0. Para CRDs, use o catálogo de esquemas
+- **`--dry-run=server`, nunca `client`** — o modo client não fala com o servidor
+- **Namespace no mesmo arquivo** dá `namespaces "x" not found` no dry-run: o Namespace não persiste. Não é erro do manifest — garanta o namespace antes (ver reference)
+- **Classifique o erro do dry-run** antes de reprovar: `is invalid`, `field is immutable`, `denied the request` são do manifest; `forbidden` (permissão ou namespace em `Terminating`), cluster inacessível e `no matches for kind` de CRD não instalado são do ambiente
+
+**Aplicabilidade por projeto:**
+
+| Situação | Níveis |
+|---|---|
+| Cluster acessível | 1–2 |
+| Sem cluster / sem contexto `kubectl` | 1 (nível 2 como ⚠️ não executado) |
+| Helm / Kustomize | 1–2 sobre a saída renderizada (`helm template`, `kustomize build`) |
+
+Comandos exatos, o catálogo de CRDs, a classificação de erros do dry-run e as armadilhas de cada nível estão em `references/validacao-de-qualidade.md`.
+
+### Relatório de criação e validação
+
+A entrega ao usuário termina **sempre** com um relatório de duas partes. É ele que transforma "escrevi os manifests" em "escrevi e provei que o cluster aceita".
+
+**Parte A — o que foi criado ou alterado.** Um item por manifest, cada um carregando a decisão de projeto embutida: estratégia de rollout e réplicas, tipo de Service e por quê, labels e selector, de onde vem a configuração (ConfigMap/Secret), security context. Nunca só "criei o Deployment".
+
+**Parte B — o gate**, uma linha por nível:
+
+| # | Nível | Resultado | Evidência |
+|---|---|---|---|
+| 1 | Esquema | ✅ | kubeconform `-strict`, K8s 1.35.0: `Valid: 4, Invalid: 0, Errors: 0, Skipped: 0` |
+| 2 | Servidor | ✅ | contexto `kind-dev` (v1.35.0): 4/4 `(server dry run)`, exit 0 |
+| — | Teardown | ✅ | namespace `encontros-tech` criado pelo gate e removido; `kubectl get ns` idêntico antes/depois |
+
+Regras do relatório:
+
+- **Evidência, não adjetivo** — a linha `Summary:` do kubeconform e a contagem de `(server dry run)`, não "manifests válidos"
+- **Diga contra o quê validou** — versão de Kubernetes no nível 1, contexto e versão do servidor no nível 2
+- Nível **não executado** entra como `⚠️ não executado` com o motivo (`sem contexto kubectl`)
+- Recurso **parcialmente verificado** (CRD não instalado no cluster, kind pulado com `-skip`) é listado nominalmente — não some na contagem
+- Falha vem com a mensagem do kubeconform ou do API server que a evidencia, nunca só ❌
+- Achados **fora do escopo** encontrados no caminho (ausência de probes ou limits, Secret com valor em texto no repo, `:latest`) vão numa seção curta ao final, explicitamente marcados como **não corrigidos** — a menos que o pedido tenha sido corrigi-los
+- Não anuncie aprovação sem a tabela — o relatório é a prova, não o resumo dela
+
 ## Anti-patterns
 
 - `image: myapp:latest` — builds imprevisíveis e rollbacks impossíveis de auditar
@@ -318,3 +390,7 @@ spec:
 - Usar `default` namespace em produção
 - `NodePort` exposto diretamente à internet
 - `selector.matchLabels` incluindo `version` — quebra rollouts
+- Validar só com kubeconform — esquema não conhece selector × labels, requests × limits nem imutabilidade
+- `kubeconform` sem `-strict` ou com `-ignore-missing-schemas` — aprova erro de digitação e API removida
+- `kubectl apply --dry-run=client` como validação — não fala com o servidor
+- kubeval — descontinuado; o sucessor é o kubeconform
