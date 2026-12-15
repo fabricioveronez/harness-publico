@@ -1,18 +1,19 @@
 # especificar-pipeline
 
-Skill que especifica a pipeline de CI/CD de um projeto **antes** de implementá-la. Gera `docs/pipeline.md`, um contrato neutro de plataforma com eventos de disparo, estágios, gates, ambientes e promoção, identidade e acessos, restrições operacionais e critério de entrega. A implementação vem depois, com a skill `pipeline-github-actions`, que lê o documento e confere cada item no relatório final.
+Skill que especifica a pipeline de CI/CD de um projeto **antes** de implementá-la. Gera `docs/pipeline.md`, um contrato neutro de plataforma com eventos de disparo, estágios, gates, ambientes e promoção, identidade e acessos, dados sensíveis, restrições operacionais e critério de entrega. A implementação vem depois, com a skill `pipeline-github-actions`, que lê o documento e confere cada item no relatório final.
 
 O documento registra **política, não mecanismo**. Cota de execução, permissões da identidade da pipeline e aprovação manual existem em todas as plataformas; o que muda é como cada uma cumpre a regra. Por isso a especificação diz "a pipeline lê o repositório e escreve só no registry", e a implementação decide que isso vira `permissions:` no GitHub Actions ou escopo de token no GitLab.
 
-A condução segue o padrão da `escrever-trd`: analisa o projeto, enriquece com busca externa e só pergunta as lacunas (no máximo 5 perguntas).
+A conversa do Modo Criação é conduzida pela skill `brainstorm` (plugin `uso-geral`), da qual esta skill depende. A análise do projeto e a busca externa resolvem os **fatos**; as **escolhas de política** (rollback, concorrência, identidade, dados sensíveis, comportamento em PR) são sempre perguntadas ou confirmadas, com a opção recomendada marcada. Antes de gravar, a skill apresenta a consolidação da `brainstorm` (decisão, escolha, justificativa e estado de cada item) como portão: o documento só é escrito depois da validação explícita.
 
 ## Estrutura
 
 ```
 skills/especificar-pipeline/
-├── SKILL.md                          ← regra de neutralidade + modos Criação e Edição
+├── SKILL.md                          ← regra de neutralidade, composição com a brainstorm, modos Criação e Edição
 └── references/
-    ├── template-spec-pipeline.md     ← estrutura canônica de docs/pipeline.md (7 seções)
+    ├── lente-pipeline.md             ← lente imposta à brainstorm: fato × escolha, temas, crítica, consolidação → documento
+    ├── template-spec-pipeline.md     ← estrutura canônica de docs/pipeline.md (8 seções)
     └── glossario.md                  ← significado fixo de estágio, gate, ambiente, promoção...
 ```
 
@@ -25,8 +26,9 @@ skills/especificar-pipeline/
 3. **Gates** (`GATE-nnn`): o que bloqueia o avanço
 4. **Ambientes e promoção**: ordem, aprovação humana, rollback
 5. **Identidade e acessos** (`SEC-nnn`): acesso mínimo e tipo de credencial
-6. **Restrições operacionais**: tempo máximo, orçamento de execução, concorrência
-7. **Critério de entrega** (`REQ-nnn`): o que prova, fora da plataforma de CI, que a pipeline entregou
+6. **Dados sensíveis** (`DATA-nnn`): o que a pipeline guarda, quem pode ler, quem fornece o valor e a validade, sem nome de variável
+7. **Restrições operacionais**: tempo máximo, orçamento de execução, concorrência
+8. **Critério de entrega** (`REQ-nnn`): o que prova, fora da plataforma de CI, que a pipeline entregou
 
 O cabeçalho traz `spec_format_version`, para que mudanças futuras no formato não quebrem quem consome o documento.
 
@@ -38,6 +40,7 @@ O cabeçalho traz `spec_format_version`, para que mudanças futuras no formato n
 ## Skills relacionadas
 
 - **pipeline-github-actions**: implementa o documento em GitHub Actions (`references/da-spec-ao-workflow.md`)
+- **brainstorm** (plugin uso-geral): conduz a conversa do Modo Criação; dependência obrigatória
 - **escrever-trd** (plugin spec-driven-development): o `docs/trd.md` é insumo; decisões globais da pipeline viram ADR por lá
 
 ## Exemplos de uso

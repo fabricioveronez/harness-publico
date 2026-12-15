@@ -17,9 +17,10 @@ mecanismo da plataforma; se o termo for usado com outro sentido, a tradução er
 | **Rollback** | Como voltar à versão anterior de um ambiente | Reverter o commit | 4 |
 | **Identidade da pipeline** | Com quem a pipeline age ao acessar repositório, registry, nuvem | A conta pessoal de quem disparou | 5 |
 | **Credencial federada** | Credencial de curta duração emitida na hora para a execução, por confiança entre a plataforma de CI e o destino; não há segredo guardado | Token estático com prazo longo | 5 |
-| **Credencial estática** | Segredo de longa duração guardado na plataforma (chave de API, token, senha). Exige rotação | — | 5 |
+| **Credencial estática** | Segredo de longa duração guardado na plataforma (chave de API, token, senha). Exige rotação | — | 5, 6 |
 | **Privilégio mínimo** | O menor nível de acesso que cumpre a entrega do estágio | "Acesso de leitura em tudo" | 5 |
-| **Orçamento de execução** | Limite de quanto a pipeline pode consumir (minutos, créditos, máquina própria) e a regra para economizar | O número de minutos do plano — esse é o valor da plataforma | 6 |
-| **Tempo máximo** | Duração aceitável de uma execução, acima da qual ela é interrompida ou vira alerta | Timeout de um comando isolado | 6 |
-| **Concorrência** | Regra para execuções simultâneas: quantas podem rodar ao mesmo tempo e o que acontece com a anterior | Paralelismo de estágios dentro de uma execução | 6 |
-| **Critério de entrega** | Fato verificável fora da plataforma de CI que prova que a pipeline entregou | "O job ficou verde" | 7 |
+| **Dado sensível** | Valor que a pipeline guarda e cujo vazamento dá acesso a algo (token, chave, credencial de cluster). É descrito pelo que é e por quem pode lê-lo | O nome da variável ou do secret que o guarda — esse é mecanismo | 6 |
+| **Orçamento de execução** | Limite de quanto a pipeline pode consumir (minutos, créditos, máquina própria) e a regra para economizar | O número de minutos do plano — esse é o valor da plataforma | 7 |
+| **Tempo máximo** | Duração aceitável de uma execução, acima da qual ela é interrompida ou vira alerta | Timeout de um comando isolado | 7 |
+| **Concorrência** | Regra para execuções simultâneas: quantas podem rodar ao mesmo tempo e o que acontece com a anterior | Paralelismo de estágios dentro de uma execução | 7 |
+| **Critério de entrega** | Fato verificável fora da plataforma de CI que prova que a pipeline entregou | "O job ficou verde" | 8 |

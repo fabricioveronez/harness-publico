@@ -1,5 +1,5 @@
 ---
-spec_format_version: 1
+spec_format_version: 2
 projeto: <nome do projeto>
 date_created: <AAAA-MM-DD>
 last_updated: <AAAA-MM-DD>
@@ -12,6 +12,8 @@ last_updated: <AAAA-MM-DD>
 > Descreve **política** (o quê e sob qual regra), nunca **mecanismo** (sintaxe, actions, runners).
 > Termos com significado fixo: ver o glossário da skill.
 > Item que não se aplica recebe "Não definido — <motivo>"; nenhuma seção é omitida.
+> Origem de cada item: [usuário] decidido pelo usuário; [projeto] fato inferido dos arquivos;
+> [busca: fonte, AAAA-MM-DD] fato verificado numa fonte externa. Item em aberto fica em Pendências.
 
 ---
 
@@ -89,11 +91,28 @@ flowchart LR
 | SEC-002 | `<ex.: empacotar>` | `<registry de imagens>` | `<escrita só no repositório da imagem>` | `<ex.: estática — o registry não aceita federação>` |
 | SEC-003 | `<ex.: deploy>` | `<ex.: nuvem / cluster de produção>` | `<ex.: implantar no namespace da aplicação>` | `<federada de curta duração>` |
 
-**Segredos:** `<onde os valores ficam guardados (cofre da plataforma, gerenciador de segredos) e a regra de que nunca aparecem em log ou artefato>`
+---
+
+## 6. Dados sensíveis
+
+<!-- Os dados sensíveis que a PIPELINE guarda e usa, um por linha. Só o escopo da pipeline:
+     segredo da aplicação que a pipeline não toca fica fora (o limite de acesso a ele, se
+     relevante, vai na seção 5). Descreva o dado, nunca o nome da variável que o guarda.
+     Credencial federada não guarda dado sensível e não aparece aqui.
+     "Quem pode ler" é o estágio e o ambiente; uma execução vinda de proposta de mudança é
+     um leitor que precisa ser dito explicitamente (pode ou não pode).
+     "Validade" de uma credencial emitida por fornecedor é fato verificado: fonte e data. -->
+
+| ID | Dado | Serve a | Guardado em | Quem pode ler | Quem fornece o valor | Validade e renovação |
+|---|---|---|---|---|---|---|
+| DATA-001 | `<ex.: token de escrita no registry de imagens>` | `<SEC-002>` | `<ex.: cofre de segredos da plataforma de CI>` | `<ex.: estágio empacotar, inclusive em proposta de mudança (só leitura de imagens base)>` | `<ex.: pessoa; o valor nunca passa pelo agente>` | `<ex.: sem validade; renovação manual quando revogado>` |
+| DATA-002 | `<ex.: credencial de acesso ao cluster>` | `<SEC-003>` | `<ex.: cofre de segredos, restrito ao ambiente de produção>` | `<ex.: só o estágio de deploy em produção; nunca proposta de mudança>` | `<ex.: pessoa>` | `<ex.: 7 dias [busca: docs do provedor, AAAA-MM-DD]; renovação manual>` |
+
+Nenhum dado desta seção aparece em log, artefato ou imagem.
 
 ---
 
-## 6. Restrições operacionais
+## 7. Restrições operacionais
 
 <!-- Limites que a implementação precisa respeitar, como política. -->
 
@@ -107,7 +126,7 @@ flowchart LR
 
 ---
 
-## 7. Critério de entrega
+## 8. Critério de entrega
 
 <!-- O que, verificado FORA da plataforma de CI, prova que a pipeline entregou. "O job ficou
      verde" não é critério: é o que precisa ser verdade no mundo depois que ele fica verde. -->
@@ -121,7 +140,7 @@ flowchart LR
 
 ## Pendências
 
-<!-- Itens marcados [premissa] que o usuário não confirmou e decisões adiadas, com o que
-     destrava cada uma. "Nenhuma" se não houver. -->
+<!-- Itens Em aberto: decisões que o usuário adiou, cada uma com o motivo e o que a destrava.
+     "Nenhuma" se não houver. -->
 
-- <ex.: [premissa] staging usa o mesmo cluster de produção em outro namespace — muda SEC-003 se for outro cluster>
+- <ex.: ferramenta do GATE-002 (lint) — o projeto não tem linter; destrava na implementação, com a escolha registrada no TRD>

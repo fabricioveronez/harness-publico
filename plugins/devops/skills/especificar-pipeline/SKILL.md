@@ -3,10 +3,12 @@ name: especificar-pipeline
 description: >
   Especifica a pipeline de CI/CD de um projeto ANTES de implementá-la, como um contrato neutro
   de plataforma em `docs/pipeline.md`: eventos de disparo, estágios e dependências, gates,
-  ambientes e promoção, identidade e acessos, restrições operacionais e critério de entrega.
+  ambientes e promoção, identidade e acessos, dados sensíveis, restrições operacionais e critério
+  de entrega.
   Registra política (o quê e sob qual regra), nunca mecanismo (YAML, actions, runners) — a
   tradução para GitHub Actions é feita depois pela skill `pipeline-github-actions`, que usa o
-  documento como referência. Analisa o projeto sozinha e só entrevista as lacunas.
+  documento como referência. Conduzida pela skill `brainstorm`: analisa o projeto, pergunta as
+  escolhas de política e só grava depois da consolidação validada pelo usuário.
 
   Use sempre que o usuário quiser definir, desenhar, planejar, especificar ou "pensar" a
   pipeline antes de escrever o workflow; disser "quero montar o CI/CD desse projeto", "como
@@ -28,8 +30,9 @@ O documento é **neutro de plataforma**. Ele descreve política, e a implementa�
 mecanismo. Quem consome é a `pipeline-github-actions` (ou qualquer pessoa/agente que implemente
 em outra plataforma), por isso o formato é fixo: `references/template-spec-pipeline.md`.
 
-Como a `escrever-trd`, a skill analisa o projeto automaticamente, enriquece com busca externa e
-só entrevista o que ficou em aberto. Entrevista curta é sinal de que a análise funcionou.
+A conversa é conduzida pela skill `brainstorm` (ver **Composição com o `brainstorm`**): a análise
+do projeto resolve os fatos, a entrevista resolve as escolhas, e nada é gravado antes de o
+usuário validar a consolidação.
 
 ## Política, não mecanismo
 
@@ -49,7 +52,7 @@ existe em outra plataforma?", é "isso é **regra** ou é **como cumprir a regra
 **Sinais de alerta** de que mecanismo vazou para o documento: nome de action (`actions/checkout`),
 sintaxe de YAML (`on:`, `runs-on`, `${{ }}`), versão de runner ou imagem de build, nome de
 token ou variável de ambiente da plataforma (`GITHUB_TOKEN`, `CI_JOB_TOKEN`) — inclusive dentro
-de uma citação de fonte. Antes de mostrar a prévia, releia o documento procurando esses sinais. Quando aparecer, reescreva como a regra que aquilo cumpre.
+de uma citação de fonte. Antes de gravar, releia o documento procurando esses sinais. Quando aparecer, reescreva como a regra que aquilo cumpre.
 Se o usuário fizer questão de um mecanismo ("tem que ser self-hosted"), registre-o como
 restrição com o motivo ("runner na rede interna, porque o banco não tem acesso público") — o
 motivo é a política; o mecanismo vira consequência.
@@ -58,12 +61,35 @@ Os termos do documento (estágio, gate, ambiente, promoção, identidade, orçam
 têm significado fixo em `references/glossario.md`. Use-os com esse sentido: é o que permite à
 implementação traduzir sem adivinhar.
 
+## Composição com o `brainstorm`
+
+O Modo Criação roda dentro da skill `brainstorm`. Ela traz o Protocolo de rigor (Decidido,
+Inferido, Verificado, Em aberto), a análise crítica e a consolidação como portão; esta skill traz
+a lente de pipeline, o template e a gravação.
+
+Antes de começar, confira que a `brainstorm` está disponível. Se faltar, diga ao usuário que ela é
+dependência obrigatória (plugin `uso-geral`) e pare: sem ela, a entrevista volta a decidir escolha
+por inferência, que é o defeito que esta composição corrige.
+
+Invoque a `brainstorm` e siga-a por inteiro, com estas sobreposições:
+
+1. **Lente já confirmada.** Carregue `references/lente-pipeline.md` desta skill, sem a pergunta de
+   confirmação de área.
+2. **Fase 1.** Os Passos 0 a 2 do Modo Criação (análise e enriquecimento) vêm antes da primeira
+   pergunta. O Passo 3 define o que se pergunta.
+3. **Fase 2.** A análise crítica inclui os pontos da seção "Análise crítica" da lente.
+4. **Portão estendido.** A consolidação (Passo 4) substitui a prévia do documento. A validação
+   explícita da consolidação autoriza gravar `docs/pipeline.md`; nenhum outro arquivo é escrito
+   durante a conversa. O documento de brainstorm (Fase 5) só é gerado se o usuário pedir.
+
+O Modo Edição não passa pela `brainstorm`: ele parte do documento existente e tem fluxo próprio.
+
 ## Modos
 
 Detectados pela presença de `docs/pipeline.md`; o usuário não precisa dizer qual.
 
-- **Criação** — `docs/pipeline.md` não existe: analisa, enriquece, entrevista as lacunas, gera
-  o documento a partir do template.
+- **Criação** — `docs/pipeline.md` não existe: analisa, enriquece, entrevista as escolhas,
+  consolida e, depois da validação, gera o documento a partir do template.
 - **Edição** — `docs/pipeline.md` existe: reanalisa o projeto, compara com o documento,
   entrevista só o que divergiu e atualiza preservando o resto.
 
@@ -94,12 +120,13 @@ implica para a pipeline — o achado em si não interessa ao documento, a conseq
 | `Dockerfile`, `docker-compose*.yml` | artefato é imagem → estágio de empacotamento e publicação em registry; serviços que os testes de integração precisam |
 | `k8s/`, `helm/`, `charts/`, `kustomization.yaml` | destino de deploy e número de ambientes (overlays `dev`/`staging`/`prod`) |
 | `terraform/`, `infra/`, `pulumi/`, `ansible/` | pipeline de infraestrutura separada, com plano revisável antes de aplicar → gate de aprovação |
-| `.env.example`, `.env.sample` | credenciais e serviços externos → identidade e acessos necessários |
+| `.env.example`, `.env.sample` | credenciais e serviços externos → identidade e acessos necessários e dados sensíveis que a pipeline guarda |
 | `git branch -r`, `git tag`, `CONTRIBUTING.md` | estratégia de branches e de release → eventos de disparo e versionamento |
 | `.gitlab-ci.yml`, `Jenkinsfile`, `azure-pipelines.yml`, `.circleci/`, `.github/workflows/` já existentes | **só como insumo**: o que a pipeline atual faz ajuda a não esquecer etapas numa migração. Não copie a estrutura dela — extraia as regras |
 | `docs/trd.md` | requisitos não-funcionais e dependências externas → gates e restrições |
 
-Ao final, separe internamente: inferido com confiança, inferido com dúvida, desconhecido.
+Ao final, separe internamente: fatos inferidos (com o arquivo de origem), fatos a verificar no
+Passo 2 e escolhas, que seguem para o Passo 3.
 
 ### Passo 2 — Enriquecimento externo
 
@@ -117,42 +144,44 @@ plataforma de CI, registre só o fato neutro ("o registry aceita credencial de c
 emitida por execução") e deixe a fonte de fora; a implementação reencontra o mecanismo quando
 precisar.
 
-O resultado é **sugestão**, não decisão: aparece na prévia marcado com a fonte, e o usuário
-confirma. Página de fornecedor descreve o caminho feliz e vende o produto — registre o que ela
-afirma, não adote a recomendação dela como escolha do projeto. Sistemas internos não se buscam:
-vêm da entrevista.
+O resultado é **fato Verificado**, não decisão: entra na consolidação com a fonte e a data da
+consulta, e a escolha que ele informa continua com o usuário. Página de fornecedor descreve o
+caminho feliz e vende o produto — registre o que ela afirma, não adote a recomendação dela como
+escolha do projeto. Sistemas internos não se buscam: vêm da entrevista.
 
-### Passo 3 — Entrevista das lacunas
+### Passo 3 — Entrevista e rodada de confirmação
 
-No máximo **5 perguntas** (agrupe até 2 relacionadas por mensagem). Se precisar de mais, a
-análise ficou rasa — volte a ela em vez de transferir o trabalho para o usuário. Dependências já
-enriquecidas no Passo 2 não viram pergunta; só aparecem na prévia.
+Classifique cada lacuna como **fato** ou **escolha** (seção "Fato ou escolha" da lente). Fato se
+infere dos arquivos ou se verifica numa fonte, com a data. Escolha se pergunta, mesmo quando a
+busca do Passo 2 aponta a opção mais segura: o resultado da busca entra na pergunta como
+justificativa da recomendação. Os temas que a lente lista como "sempre escolha" passam pela
+entrevista ou pela rodada de confirmação em todo projeto.
 
-Pergunte só o que é caro errar e impossível deduzir. Ordem de prioridade:
+A entrevista fica curta por não perguntar fato, e não por um limite de perguntas. Siga o formato
+da seção "Perguntas" da lente, usando a ferramenta de perguntas com opções quando o harness
+oferecer uma.
 
-1. **Ambientes e promoção** — quantos, em que ordem, onde há aprovação humana. Quase nunca está
-   nos arquivos e define a forma inteira da pipeline.
-2. **Critério de entrega** — o que, verificado fora da plataforma de CI, prova que a pipeline
-   entregou (a URL responde, a imagem está no registry com a tag certa, o recurso existe na nuvem).
-3. **Eventos de disparo** — se a estratégia de branches não ficou clara no Passo 1.
-4. **Restrições operacionais** — tempo máximo aceitável e orçamento de execução, numa pergunta só.
-5. **Identidade** — se o tipo de credencial (federada ou estática) não ficou claro e a busca não
-   resolveu.
+**Rodada de confirmação.** Antes da consolidação, apresente toda escolha que a entrevista não
+cobriu com a opção recomendada já marcada e o impacto em uma linha. As de alto impacto
+(identidade, dados sensíveis, rollback, comportamento em proposta de mudança, promoção) vão uma a
+uma; as demais, em bloco. O passo termina quando nenhuma escolha está em **Inferido**: cada uma
+foi decidida pelo usuário ou adiada por ele como **Em aberto**.
 
-Quando uma pergunta envolver um trade-off que o usuário talvez não conheça (credencial federada
-× estática, aprovação manual × promoção automática), explique em uma ou duas linhas o impacto de
-cada opção antes de pedir a escolha, e diga qual recomenda. Fora disso, só pergunte.
+### Passo 4 — Consolidação e gravação
 
-### Passo 4 — Prévia e gravação
+Apresente a consolidação da Fase 4 da `brainstorm`: a tabela `Decisão | Escolha | Justificativa |
+Estado`, agrupada pelas seções de `references/template-spec-pipeline.md`, com o ID que cada item
+vai receber e o estado de cada linha (Verificado sempre com fonte e data). Depois dela, os pontos
+Em aberto, cada um com o motivo e o que o destrava. Essa tabela é o portão; o documento não é
+mostrado antes de ser gravado.
 
-Monte o documento com `references/template-spec-pipeline.md`. Antes de gravar, mostre a prévia
-seção por seção com a origem de cada item: **[projeto]** (inferido dos arquivos), **[busca: fonte]**
-(enriquecimento), **[usuário]** (entrevista), **[premissa]** (preenchido sem confirmação — diga o
-que muda se estiver errado). Peça confirmação.
+Correção do usuário volta para a tabela, que é reapresentada até a validação explícita. Validada,
+monte o documento a partir do template seguindo "Da consolidação ao documento" (lente): cada item
+do documento corresponde a uma linha validada, com a marcação do estado dela.
 
-Numere os IDs em sequência por prefixo (`GATE-001`, `SEC-001`, `REQ-001`). Seção que não se
-aplica recebe "Não definido" com o motivo — nunca some do documento, senão a implementação não
-distingue "não se aplica" de "esquecido".
+Numere os IDs em sequência por prefixo (`GATE-001`, `SEC-001`, `DATA-001`, `REQ-001`). Seção que
+não se aplica recebe "Não definido" com o motivo — nunca some do documento, senão a implementação
+não distingue "não se aplica" de "esquecido".
 
 Crie `docs/` se não existir. Se o usuário cancelar, não grave nada.
 
@@ -162,7 +191,10 @@ Crie `docs/` se não existir. Se o usuário cancelar, não grave nada.
 
 Leia `docs/pipeline.md` inteiro. Se estiver vazio ou sem as seções reconhecíveis, trate como
 Criação e avise. Se `spec_format_version` for diferente da versão do template atual, migre a
-estrutura preservando o conteúdo e mostre o que mudou de lugar.
+estrutura preservando o conteúdo e mostre o que mudou de lugar. Da versão 1 para a 2: a linha
+"Segredos" da seção 5 vira insumo da seção 6 (Dados sensíveis), que entra como divergência (d);
+cada item marcado `[premissa]` entra como divergência (c), porque escolha não confirmada não fica
+no documento.
 
 ### Passo 2 — Reanálise
 
@@ -206,6 +238,9 @@ implementação sem o pedido do usuário.
 
 ## Referências
 
+- `references/lente-pipeline.md` — lente imposta à `brainstorm`: fato × escolha, temas que sempre
+  são escolha, formato das perguntas, pontos da análise crítica e mapeamento da consolidação para
+  o documento. Carregar no início do Modo Criação.
 - `references/template-spec-pipeline.md` — estrutura canônica do documento. Consultar sempre
   ao gerar ou editar.
 - `references/glossario.md` — significado fixo dos termos. Consultar quando houver dúvida sobre
@@ -221,4 +256,4 @@ Esta skill **não**:
 - Cria TRD ou ADR (papel da `escrever-trd`) — decisão técnica durável e global da pipeline, como
   a escolha da plataforma de CI, vai para um ADR por lá
 - Escolhe a plataforma de CI/CD
-- Grava `docs/pipeline.md` se o usuário cancelar a prévia
+- Grava `docs/pipeline.md` antes da validação explícita da consolidação
