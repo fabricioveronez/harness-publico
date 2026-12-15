@@ -27,7 +27,7 @@ npx skills add fabricioveronez/harness-publico@brainstorm --full-depth
 |--------|-----------|
 | `spec-driven-development` | Fluxo spec-driven para software: brainstorm de sistemas e escrever Epic, PRD e TRD |
 | `uso-geral`                | Brainstorm e maturação de ideias antes de especificar ou implementar |
-| `devops`                   | Boas práticas para Docker e Kubernetes e pipelines do GitHub Actions |
+| `devops`                   | Boas práticas para Docker e Kubernetes, especificação de pipelines de CI/CD e implementação no GitHub Actions |
 
 ## Estrutura
 
